@@ -1,0 +1,7 @@
+{
+  "states": [
+    { "name": "A", "syscall": "open" },
+    { "name": "B", "syscall": "write" },
+    { "name": "C", "syscall": "read" }
+  ]
+}

@@ -21,6 +21,7 @@
 #include <linux/poll.h>
 #include <linux/uaccess.h>
 #include <linux/timekeeping.h>
+#include <asm/linkage.h>
 #include <asm/unistd.h>
 
 #include "phoenix_mon.h"
@@ -53,6 +54,21 @@ static DEFINE_SPINLOCK(phx_ring_lock);
 static DECLARE_WAIT_QUEUE_HEAD(phx_wq);
 
 static struct proc_dir_entry *phx_proc_dir;
+
+/*
+ * Blocking target: a bare return, equivalent to the kernel's
+ * just_return_func() used by override_function_with_return(), which is not
+ * exported to modules. Resuming the probed function here returns straight to
+ * its caller with the value the pre-handler placed in regs->ax.
+ */
+void phx_return_stub(void);
+asm(".text\n"
+    ".type phx_return_stub, @function\n"
+    ASM_FUNC_ALIGN "\n"
+    "phx_return_stub:\n"
+    ASM_RET
+    ".size phx_return_stub, .-phx_return_stub\n");
+NOKPROBE_SYMBOL(phx_return_stub);
 
 static void phx_copy_path(char *dst, const char __user *src)
 {
@@ -129,6 +145,21 @@ static int phx_pre_handler(struct kprobe *kp, struct pt_regs *regs)
 		phx_record(probe, uregs,
 			   (watched == PHX_SYS_NONE || watched == probe->syscall) ?
 			   PHX_EV_NOTIFY : 0);
+		return 0;
+	}
+
+	if (mode == PHX_MODE_BLOCK && tgid == target && watched == probe->syscall) {
+		phx_record(probe, uregs, PHX_EV_NOTIFY | PHX_EV_BLOCKED);
+		/*
+		 * Skip the syscall body: the probe sits on the first instruction
+		 * of __x64_sys_*(), so the return address is still on top of the
+		 * stack and the stub returns -EPERM to the syscall dispatcher.
+		 * Syscalls are on the error-injection allowlist, the same
+		 * mechanism used by bpf_override_return().
+		 */
+		regs->ax = (unsigned long)-EPERM;
+		instruction_pointer_set(regs, (unsigned long)phx_return_stub);
+		return 1;	/* regs->ip was changed: do not single-step */
 	}
 	return 0;
 }
@@ -184,7 +215,9 @@ static int phx_set_mode(u32 mode)
 
 	lockdep_assert_held(&phx_cfg_lock);
 
-	if (mode != PHX_MODE_OFF && mode != PHX_MODE_LOG)
+	if (mode > PHX_MODE_BLOCK)
+		return -EINVAL;
+	if (mode == PHX_MODE_BLOCK && (phx_syscall == PHX_SYS_NONE || !phx_target))
 		return -EINVAL;
 	if (mode == old)
 		return 0;
