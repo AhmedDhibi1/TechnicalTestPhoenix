@@ -1,0 +1,19 @@
+# Kernel build artifacts
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+*.symvers
+*.order
+.tmp_versions/
+.cache.mk
+
+# Userspace binaries
+user/phoenixctl
+tests/sample_io
+tests/bench
+
+# Logs and local output
+*.log
+results/
