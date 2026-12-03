@@ -2,7 +2,7 @@ CC      ?= gcc
 CFLAGS  ?= -O2 -g
 CFLAGS  += -Wall -Wextra
 
-PROGS := sample_io
+PROGS := sample_io bench
 
 all: $(PROGS)
 
